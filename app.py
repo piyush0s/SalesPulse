@@ -40,9 +40,11 @@ from salespulse_utils.helpers import (summary_kpis, dataset_signal_metrics,
                                       fmt_currency, fmt_number)
 
 # ── Page config ───────────────────────────────────────────────────────────────
+LOGO_PATH = os.path.join(os.path.dirname(__file__), "app_logo.png")
+
 st.set_page_config(
-    page_title="SalePulse",
-    page_icon=r"C:\Users\Piyush sharma\OneDrive\Documents\Desktop\SalesPulse\app_logo.png",
+    page_title="SalesPulse",
+    page_icon=LOGO_PATH,
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -119,7 +121,7 @@ if "last_saved_key" not in st.session_state:
 # SIDEBAR
 # ─────────────────────────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown("## 📊 Smart Sales Forecast")
+    st.image(LOGO_PATH, width=220)
     st.markdown("---")
 
     st.markdown("### 📂 Dataset")
@@ -216,9 +218,12 @@ elif use_sample:
 # LANDING SCREEN — shown until data is loaded
 # ─────────────────────────────────────────────────────────────────────────────
 if st.session_state.df is None:
+    logo_left, logo_center, logo_right = st.columns([1, 1, 1])
+    with logo_center:
+        st.image(LOGO_PATH, width=420)
+
     st.markdown("""
     <div class="landing-wrap">
-      <div class="landing-icon">📊</div>
       <h1 class="landing-title">Smart Sales Forecasting System</h1>
       <p class="landing-sub">AI-powered demand forecasting, product analytics &amp; business insights</p>
       <div class="landing-hint">
@@ -277,15 +282,19 @@ if df.empty:
 dataset_name = uploaded.name if uploaded else "Flipkart_Sales_Dataset.xlsx"
 
 # ── App header ────────────────────────────────────────────────────────────────
-st.markdown(f"""
-<div class="main-header">
-  <h1 style="margin:0;font-size:1.65rem;">📊 Smart Sales Forecasting System</h1>
-  <p style="margin:3px 0 0;opacity:.85;font-size:.85rem;">
-    Dataset: <b>{dataset_name}</b> &nbsp;·&nbsp;
-    Analysis window: <b>{df['Date'].min().date()} → {df['Date'].max().date()}</b>
-    &nbsp;·&nbsp; {len(df):,} rows &nbsp;·&nbsp; Forecast: {horizon_label}
-  </p>
-</div>""", unsafe_allow_html=True)
+header_logo, header_text = st.columns([1, 8])
+with header_logo:
+    st.image(LOGO_PATH, width=110)
+with header_text:
+    st.markdown(f"""
+    <div class="main-header">
+      <h1 style="margin:0;font-size:1.65rem;">Smart Sales Forecasting System</h1>
+      <p style="margin:3px 0 0;opacity:.85;font-size:.85rem;">
+        Dataset: <b>{dataset_name}</b> &nbsp;·&nbsp;
+        Analysis window: <b>{df['Date'].min().date()} → {df['Date'].max().date()}</b>
+        &nbsp;·&nbsp; {len(df):,} rows &nbsp;·&nbsp; Forecast: {horizon_label}
+      </p>
+    </div>""", unsafe_allow_html=True)
 
 # ── KPI bar ───────────────────────────────────────────────────────────────────
 st.markdown(
