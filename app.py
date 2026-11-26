@@ -115,11 +115,7 @@ if "last_saved_key" not in st.session_state:
 # SIDEBAR
 # ─────────────────────────────────────────────────────────────────────────────
 with st.sidebar:
-<<<<<<< HEAD
     st.image(LOGO_PATH, width=220)
-=======
-    st.markdown("## 📊 Smart Sales Analytics")
->>>>>>> 2062cd537b8b31cb83b8172203e23686aba5556e
     st.markdown("---")
 
     st.markdown("### 📂 Dataset")
@@ -189,14 +185,9 @@ if st.session_state.df is None:
 
     st.markdown("""
     <div class="landing-wrap">
-<<<<<<< HEAD
-      <h1 class="landing-title">Smart Sales Forecasting System</h1>
-      <p class="landing-sub">AI-powered demand forecasting, product analytics &amp; business insights</p>
-=======
       <div class="landing-icon">📊</div>
       <h1 class="landing-title">Smart Sales Analytics System</h1>
       <p class="landing-sub">Date-range sales analysis, product analytics &amp; business insights</p>
->>>>>>> 2062cd537b8b31cb83b8172203e23686aba5556e
       <div class="landing-hint">
         <b>👈 Upload your dataset from the sidebar to begin</b><br><br>
         Accepts any <code>.csv</code> or <code>.xlsx</code> file with columns for
@@ -273,21 +264,6 @@ dataset_name = (
 )
 
 # ── App header ────────────────────────────────────────────────────────────────
-<<<<<<< HEAD
-header_logo, header_text = st.columns([1, 8])
-with header_logo:
-    st.image(LOGO_PATH, width=110)
-with header_text:
-    st.markdown(f"""
-    <div class="main-header">
-      <h1 style="margin:0;font-size:1.65rem;">Smart Sales Forecasting System</h1>
-      <p style="margin:3px 0 0;opacity:.85;font-size:.85rem;">
-        Dataset: <b>{dataset_name}</b> &nbsp;·&nbsp;
-        Analysis window: <b>{df['Date'].min().date()} → {df['Date'].max().date()}</b>
-        &nbsp;·&nbsp; {len(df):,} rows &nbsp;·&nbsp; Forecast: {horizon_label}
-      </p>
-    </div>""", unsafe_allow_html=True)
-=======
 st.markdown(f"""
 <div class="main-header">
   <h1 style="margin:0;font-size:1.65rem;">📊 Smart Sales Analytics System</h1>
@@ -297,7 +273,6 @@ st.markdown(f"""
     &nbsp;·&nbsp; {len(df):,} matching rows
   </p>
 </div>""", unsafe_allow_html=True)
->>>>>>> 2062cd537b8b31cb83b8172203e23686aba5556e
 
 # ── KPI bar ───────────────────────────────────────────────────────────────────
 st.markdown(
