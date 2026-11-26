@@ -42,6 +42,17 @@ The system supports dynamic datasets, performs validation, and provides interact
 
 * Upload any CSV/Excel dataset
 * Works with dynamic data (no fixed size required)
+* Upload directly from the main page instead of searching the sidebar
+
+### 👤 Accounts and Saved Data
+
+* Optional email sign-up and sign-in using Supabase Auth
+* Signed-in users can save and reopen datasets in private Supabase Storage
+* Analysis history and date-range/scope preferences are saved per account
+* Without Supabase credentials, the dashboard remains usable in guest mode and
+  keeps its existing local analysis-history behavior
+* When Supabase is configured, guest sessions do not read or write shared local
+  history; sign in to access account history
 
 ---
 
@@ -51,6 +62,7 @@ The system supports dynamic datasets, performs validation, and provides interact
 | ------------- | ------------------- |
 | Frontend      | Streamlit           |
 | Backend       | Python              |
+| Accounts & cloud storage | Supabase Auth, Database, and private Storage |
 | Data Handling | Pandas, NumPy       |
 | Visualization | Matplotlib, Seaborn |
 | Machine Learning | scikit-learn (clustering, elasticity analysis) |
@@ -90,15 +102,42 @@ satisfaction, reviews, returns, delivery experience, and repeat-customer share.
 
 ## 🧪 How to Use
 
-1. Upload your dataset (CSV/XLSX)
-2. Select the analysis start and end dates from within the dataset's date range
-3. Optionally filter by category, product, or city/location
-4. Explore:
+1. Upload your dataset (CSV/XLSX) from the main page
+2. Optionally create an account or sign in to save datasets and analysis history
+3. Select the analysis start and end dates from within the dataset's date range
+4. Optionally filter by category, product, or city/location
+5. Explore:
 
    * Category analysis
    * Price insights
    * AI insights & history
-5. Review date-range KPIs, graphs, and insights
+6. Review date-range KPIs, graphs, and insights
+
+## ☁️ Optional Supabase Setup
+
+Cloud accounts and per-user data saving require a Supabase project:
+
+1. Run [`supabase_setup.sql`](./supabase_setup.sql) in the Supabase SQL Editor.
+   It creates the history/preferences tables, a private dataset bucket, and
+   row-level security policies that scope records and files to each account.
+2. Add the project URL and **anon/public key** to `.streamlit/secrets.toml`:
+
+   ```toml
+   [supabase]
+   url = "https://YOUR_PROJECT_ID.supabase.co"
+   anon_key = "YOUR_SUPABASE_ANON_KEY"
+   ```
+
+   On Streamlit Community Cloud, add the same TOML values in the app's
+   **Settings → Secrets**. Environment variables `SUPABASE_URL` and
+   `SUPABASE_ANON_KEY` are also supported.
+3. Install dependencies with `pip install -r requirements.txt`, then restart
+   Streamlit. Users can create accounts from the sidebar; if email confirmation
+   is enabled in Supabase, confirm the email before signing in.
+
+Never put a Supabase service-role key in the app or expose it to users. Dataset
+files and account history are only synced after sign-in; guest uploads are not
+stored in Supabase. Existing local history is not automatically migrated.
 
 ---
 
@@ -124,7 +163,6 @@ The system handles common issues such as:
 * LSTM/Deep Learning models
 * Real-time dashboard integration
 * API-based deployment
-* User authentication system
 * Cloud deployment (AWS/GCP)
 
 ---

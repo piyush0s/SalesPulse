@@ -8,6 +8,7 @@ import json
 import os
 from datetime import datetime
 from typing import List, Optional
+from uuid import uuid4
 
 
 HISTORY_FILE = os.path.join(os.path.dirname(__file__), "..", "outputs", "analysis_history.json")
@@ -45,13 +46,17 @@ def save_session(
     high_priority_count: int,
     filter_used: str,
     insights_text: str,
+    client=None,
+    user_id: Optional[str] = None,
 ) -> str:
     """
     Save a completed analysis session to history.
     Returns the session ID.
     """
-    store      = _load_store()
-    session_id = f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    store      = _load_store() if client is None or user_id is None else None
+    session_id = (
+        f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:8]}"
+    )
 
     record = {
         "session_id":         session_id,
@@ -70,25 +75,56 @@ def save_session(
         "filter_used":        filter_used,
         "insights_text":      insights_text,
     }
+    if client is not None and user_id is not None:
+        record["user_id"] = user_id
+        client.table("analysis_history").insert(record).execute()
+        return session_id
+
     store.append(record)
     _save_store(store)
     return session_id
 
 
-def load_history() -> List[dict]:
+def load_history(client=None, user_id: Optional[str] = None) -> List[dict]:
     """Return all sessions, newest first."""
+    if client is not None and user_id is not None:
+        response = (
+            client.table("analysis_history")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("timestamp", desc=True)
+            .execute()
+        )
+        return response.data
     return list(reversed(_load_store()))
 
 
-def delete_session(session_id: str):
+def delete_session(session_id: str, client=None, user_id: Optional[str] = None):
     """Remove a session by ID."""
+    if client is not None and user_id is not None:
+        (
+            client.table("analysis_history")
+            .delete()
+            .eq("user_id", user_id)
+            .eq("session_id", session_id)
+            .execute()
+        )
+        return
     store  = _load_store()
     store  = [s for s in store if s["session_id"] != session_id]
     _save_store(store)
 
 
-def clear_all():
+def clear_all(client=None, user_id: Optional[str] = None):
     """Wipe all history."""
+    if client is not None and user_id is not None:
+        (
+            client.table("analysis_history")
+            .delete()
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return
     _save_store([])
 
 
