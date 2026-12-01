@@ -11,12 +11,12 @@ app.py — Smart Sales Analytics System v4
 
 import streamlit as st
 import pandas as pd
-import tempfile, shutil, os, sys
-from datetime import datetime
+import tempfile, os, sys, hashlib
 import httpx
-from streamlit.errors import StreamlitSecretNotFoundError
+from datetime import datetime
+from postgrest.exceptions import APIError
+from storage3.exceptions import StorageException
 from supabase_auth.errors import AuthError
-from supabase import create_client
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -33,14 +33,19 @@ from modules.price_optimizer  import (compute_elasticity, optimal_price_range,
                                        plot_all_categories_elasticity)
 from modules.insights         import generate_insights, format_insights_text
 from modules.history_manager  import save_session, load_history, delete_session, clear_all
+from modules.supabase_store  import (create_supabase_client, list_saved_datasets,
+                                     save_dataset, download_dataset,
+                                     load_user_preferences, save_user_preferences)
 from salespulse_utils.helpers import (summary_kpis, dataset_signal_metrics,
                                       PRIORITY_COLORS, PRIORITY_EMOJIS,
                                       fmt_currency, fmt_number)
 
 # ── Page config ───────────────────────────────────────────────────────────────
+LOGO_PATH = os.path.join(os.path.dirname(__file__), "app_logo.png")
+
 st.set_page_config(
-    page_title="SalePulse",
-    page_icon=r"C:\Users\Piyush sharma\OneDrive\Documents\Desktop\SalesPulse\app_logo.png",
+    page_title="SalesPulse",
+    page_icon=LOGO_PATH,
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -104,102 +109,6 @@ st.markdown("""
 </style>""", unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SUPABASE AUTHENTICATION
-# ─────────────────────────────────────────────────────────────────────────────
-try:
-    supabase_config = st.secrets["supabase"]
-except (KeyError, StreamlitSecretNotFoundError):
-    supabase_config = {}
-
-supabase_url = os.environ.get("SUPABASE_URL") or supabase_config.get("url")
-supabase_key = (
-    os.environ.get("SUPABASE_ANON_KEY") or supabase_config.get("anon_key")
-)
-if not supabase_url or not supabase_key:
-    st.error(
-        "Supabase authentication is not configured. Add `supabase.url` and "
-        "`supabase.anon_key` to Streamlit secrets, or set `SUPABASE_URL` and "
-        "`SUPABASE_ANON_KEY` environment variables."
-    )
-    st.stop()
-
-if "supabase_client" not in st.session_state:
-    st.session_state.supabase_client = create_client(supabase_url, supabase_key)
-supabase = st.session_state.supabase_client
-
-if "authenticated_user" not in st.session_state:
-    st.session_state.authenticated_user = None
-
-if st.session_state.authenticated_user is None:
-    st.title("SalesPulse account")
-    if "auth_notice" in st.session_state:
-        st.warning(st.session_state.pop("auth_notice"))
-    auth_mode = st.radio(
-        "Choose an option", ["Sign in", "Create account"], horizontal=True
-    )
-    with st.form("supabase_auth_form"):
-        email = st.text_input("Email").strip()
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button(auth_mode)
-
-    if submitted:
-        if not email or not password:
-            st.error("Enter both your email address and password.")
-        else:
-            try:
-                if auth_mode == "Sign in":
-                    response = supabase.auth.sign_in_with_password(
-                        {"email": email, "password": password}
-                    )
-                    if response.user is None:
-                        st.error("Supabase returned no account details. Please try again.")
-                    else:
-                        st.session_state.authenticated_user = {
-                            "id": response.user.id,
-                            "email": response.user.email,
-                        }
-                        st.rerun()
-                else:
-                    response = supabase.auth.sign_up(
-                        {"email": email, "password": password}
-                    )
-                    if response.session is None:
-                        st.success(
-                            "Account created. If email confirmation is enabled, "
-                            "confirm your address before signing in."
-                        )
-                    elif response.user is None:
-                        st.error("Supabase returned no account details. Please try again.")
-                    else:
-                        st.session_state.authenticated_user = {
-                            "id": response.user.id,
-                            "email": response.user.email,
-                        }
-                        st.rerun()
-            except AuthError as error:
-                st.error(f"Authentication failed: {error.message}")
-            except httpx.HTTPError as error:
-                st.error(f"Could not reach Supabase: {error}")
-    st.stop()
-
-with st.sidebar:
-    st.caption(f"Signed in as {st.session_state.authenticated_user['email']}")
-    if st.button("Sign out"):
-        try:
-            supabase.auth.sign_out()
-        except (AuthError, httpx.HTTPError) as error:
-            st.session_state.auth_notice = (
-                f"Could not complete sign out with Supabase: {error}"
-            )
-        st.session_state.authenticated_user = None
-        st.session_state.supabase_client = create_client(supabase_url, supabase_key)
-        for key in ("df", "dataset_name", "last_saved_key", "dataset_upload"):
-            st.session_state.pop(key, None)
-        st.rerun()
-
-user_id = st.session_state.authenticated_user["id"]
-
-# ─────────────────────────────────────────────────────────────────────────────
 # SESSION STATE INIT
 # ─────────────────────────────────────────────────────────────────────────────
 if "df" not in st.session_state:
@@ -208,33 +117,226 @@ if "dataset_name" not in st.session_state:
     st.session_state.dataset_name = None
 if "last_saved_key" not in st.session_state:
     st.session_state.last_saved_key = None
+if "dataset_display_name" not in st.session_state:
+    st.session_state.dataset_display_name = None
+if st.session_state.pop("clear_dataset_uploader", False):
+    st.session_state["dataset_uploader"] = None
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AUTHENTICATION
+# ─────────────────────────────────────────────────────────────────────────────
+supabase = create_supabase_client()
+authenticated_user = None
+if supabase is not None:
+    saved_auth = st.session_state.get("supabase_auth")
+    if saved_auth:
+        try:
+            supabase.auth.set_session(
+                saved_auth["access_token"], saved_auth["refresh_token"]
+            )
+            authenticated_user = saved_auth["user"]
+            refreshed_session = supabase.auth.get_session()
+            if refreshed_session is not None:
+                st.session_state.supabase_auth = {
+                    "access_token": refreshed_session.access_token,
+                    "refresh_token": refreshed_session.refresh_token,
+                    "user": authenticated_user,
+                }
+        except AuthError as error:
+            st.session_state.pop("supabase_auth", None)
+            authenticated_user = None
+            st.session_state.df = None
+            st.session_state.dataset_name = None
+            st.session_state.dataset_display_name = None
+            st.session_state.dataset_storage_path = None
+            st.session_state.last_saved_key = None
+            st.session_state.pop("last_saved_preferences_key", None)
+            st.session_state.pop("pending_dataset", None)
+            st.session_state["dataset_uploader"] = None
+            st.sidebar.error(f"Your session expired. Please sign in again. ({error})")
+        except httpx.HTTPError as error:
+            st.sidebar.error(f"Could not verify your account session: {error}")
+
+user_preferences = {}
+history_enabled = supabase is None or authenticated_user is not None
+if supabase is not None and authenticated_user is not None:
+    try:
+        user_preferences = load_user_preferences(
+            supabase, authenticated_user["id"]
+        )
+    except (APIError, httpx.HTTPError) as error:
+        st.sidebar.error(f"Could not load your saved preferences: {error}")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SIDEBAR
 # ─────────────────────────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown("## 📊 Smart Sales Analytics")
+    st.markdown("### 👤 Account")
+    if supabase is None:
+        st.info(
+            "Account sync is not configured. Add your Supabase URL and anon key "
+            "to enable sign-in and cloud storage."
+        )
+    elif authenticated_user is not None:
+        st.caption(f"Signed in as {authenticated_user['email']}")
+        if st.button("Sign out", key="sign_out"):
+            try:
+                supabase.auth.sign_out()
+            except (AuthError, httpx.HTTPError) as error:
+                st.error(f"Could not sign out: {error}")
+            else:
+                for key in (
+                    "supabase_auth",
+                    "df",
+                    "dataset_name",
+                    "dataset_display_name",
+                    "dataset_storage_path",
+                    "last_saved_key",
+                    "last_saved_preferences_key",
+                    "pending_dataset",
+                ):
+                    st.session_state.pop(key, None)
+                st.session_state["dataset_uploader"] = None
+                st.session_state["clear_dataset_uploader"] = True
+                st.rerun()
+    else:
+        auth_mode = st.radio(
+            "Account action", ["Sign in", "Create account"], horizontal=True
+        )
+        with st.form("account_form"):
+            email = st.text_input("Email").strip()
+            password = st.text_input("Password", type="password")
+            submit_auth = st.form_submit_button(auth_mode)
+        if submit_auth:
+            if not email or not password:
+                st.error("Enter both your email address and password.")
+            else:
+                try:
+                    if auth_mode == "Create account":
+                        response = supabase.auth.sign_up(
+                            {"email": email, "password": password}
+                        )
+                    else:
+                        response = supabase.auth.sign_in_with_password(
+                            {"email": email, "password": password}
+                        )
+                except (AuthError, httpx.HTTPError) as error:
+                    st.error(f"Account request failed: {error}")
+                else:
+                    if response.session is None:
+                        st.success("Account created.")
+                        st.info("Check your email to confirm the account, then sign in.")
+                    elif response.user is None:
+                        st.error("Supabase returned no account details. Please try again.")
+                    else:
+                        st.session_state.supabase_auth = {
+                            "access_token": response.session.access_token,
+                            "refresh_token": response.session.refresh_token,
+                            "user": {
+                                "id": response.user.id,
+                                "email": response.user.email,
+                            },
+                        }
+                        st.rerun()
+
+    st.image(LOGO_PATH, width=220)
     st.markdown("---")
 
-    st.markdown("### 📂 Dataset")
-    uploaded = st.file_uploader(
-        "Upload CSV or XLSX",
-        type=["csv","xlsx","xls"],
-        key="dataset_upload",
-        help="Any sales file — columns auto-detected"
+    st.markdown("### 🔍 Analysis Filter")
+    scopes = ["All Data", "Category", "Product"]
+    preferred_scope = user_preferences.get("analysis_scope")
+    filter_by = st.radio(
+        "Scope",
+        scopes,
+        index=scopes.index(preferred_scope) if preferred_scope in scopes else 0,
     )
 
-    st.markdown("---")
-    st.markdown("### 🔍 Analysis Filter")
-    filter_by = st.radio("Scope", ["All Data", "Category", "Product"])
+# ─────────────────────────────────────────────────────────────────────────────
+# MAIN-PAGE DATASET UPLOAD
+# ─────────────────────────────────────────────────────────────────────────────
+with st.container(border=True):
+    st.markdown("### 📂 Upload or open a dataset")
+    st.caption(
+        "Sign in to save uploaded files privately to your account. "
+        "Without an account, files are analyzed for this session only."
+    )
+    upload_col, saved_col = st.columns([3, 2])
+    with upload_col:
+        uploaded = st.file_uploader(
+            "Choose a CSV or Excel file",
+            type=["csv", "xlsx", "xls"],
+            help="Sales columns are detected automatically.",
+            key="dataset_uploader",
+        )
+
+    if supabase is not None and authenticated_user is not None:
+        with saved_col:
+            try:
+                saved_datasets = list_saved_datasets(
+                    supabase, authenticated_user["id"]
+                )
+            except (StorageException, httpx.HTTPError) as error:
+                saved_datasets = []
+                st.error(f"Could not load your saved datasets: {error}")
+            if saved_datasets:
+                saved_selection = st.selectbox(
+                    "Your saved datasets",
+                    [None, *saved_datasets],
+                    format_func=lambda item: (
+                        "Choose a saved dataset" if item is None else item["name"]
+                    ),
+                )
+                if st.button(
+                    "Open saved dataset",
+                    disabled=saved_selection is None,
+                    key="open_saved_dataset",
+                ):
+                    try:
+                        saved_bytes = download_dataset(
+                            supabase, saved_selection["path"]
+                        )
+                    except (StorageException, httpx.HTTPError) as error:
+                        st.error(f"Could not open the saved dataset: {error}")
+                    else:
+                        st.session_state.pending_dataset = {
+                            "name": saved_selection["name"],
+                            "content": saved_bytes,
+                            "storage_path": saved_selection["path"],
+                        }
+                        st.session_state.clear_dataset_uploader = True
+                        st.rerun()
+            else:
+                st.caption("Datasets you upload while signed in will appear here.")
+            if uploaded is not None and st.session_state.df is not None:
+                uploaded_key = (
+                    f"{uploaded.name}_{hashlib.sha256(uploaded.getvalue()).hexdigest()}"
+                )
+                if (
+                    uploaded_key == st.session_state.dataset_name
+                    and not st.session_state.get("dataset_storage_path")
+                ):
+                    if st.button("Save current dataset to my account", key="save_current_dataset"):
+                        try:
+                            path = save_dataset(
+                                supabase,
+                                authenticated_user["id"],
+                                uploaded.name,
+                                uploaded.getvalue(),
+                            )
+                        except (StorageException, httpx.HTTPError) as error:
+                            st.error(f"Could not save this dataset: {error}")
+                        else:
+                            st.session_state.dataset_storage_path = path
+                            st.success("Dataset saved to your account.")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # FILE LOADING & VALIDATION
 # ─────────────────────────────────────────────────────────────────────────────
-def _save_temp(file) -> str:
-    ext = ".xlsx" if file.name.lower().endswith(("xlsx","xls")) else ".csv"
+def _save_temp(content: bytes, filename: str) -> str:
+    ext = ".xlsx" if filename.lower().endswith(("xlsx", "xls")) else ".csv"
     tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False)
-    shutil.copyfileobj(file, tmp); tmp.close()
+    tmp.write(content)
+    tmp.close()
     return tmp.name
 
 
@@ -253,38 +355,85 @@ def _show_validation_errors(errors: list):
 
 
 # Handle upload trigger
-if uploaded is not None:
-    file_key = f"{uploaded.name}_{uploaded.size}"
+pending_dataset = st.session_state.get("pending_dataset")
+file_name = pending_dataset["name"] if pending_dataset else (
+    uploaded.name if uploaded is not None else None
+)
+file_content = pending_dataset["content"] if pending_dataset else (
+    uploaded.getvalue() if uploaded is not None else None
+)
+file_key = (
+    f"saved_{pending_dataset['storage_path']}" if pending_dataset
+    else f"{file_name}_{hashlib.sha256(file_content).hexdigest()}"
+    if uploaded is not None else None
+)
+if file_content is not None:
     if st.session_state.dataset_name != file_key:
         # New file — validate first
-        ext = ".xlsx" if uploaded.name.lower().endswith(("xlsx","xls")) else ".csv"
-        tmp_path = _save_temp(uploaded)
+        ext = ".xlsx" if file_name.lower().endswith(("xlsx", "xls")) else ".csv"
+        tmp_path = _save_temp(file_content, file_name)
         try:
             raw = pd.read_excel(tmp_path, nrows=50) if ext==".xlsx" else pd.read_csv(tmp_path, nrows=50)
             is_valid, errors = validate_dataframe(raw)
             if not is_valid:
                 _show_validation_errors(errors)
                 st.stop()
-            with st.spinner(f"⚙️ Loading **{uploaded.name}**…"):
-                st.session_state.df           = load_and_clean(tmp_path)
+            with st.spinner(f"⚙️ Loading **{file_name}**…"):
+                loaded_df = load_and_clean(tmp_path)
+                storage_path = (
+                    pending_dataset["storage_path"] if pending_dataset else None
+                )
+                if (
+                    supabase is not None
+                    and authenticated_user is not None
+                    and not pending_dataset
+                ):
+                    try:
+                        storage_path = save_dataset(
+                            supabase,
+                            authenticated_user["id"],
+                            file_name,
+                            file_content,
+                        )
+                    except (StorageException, httpx.HTTPError) as error:
+                        st.error(
+                            "Dataset loaded but could not be saved to your account: "
+                            f"{error}"
+                        )
+                st.session_state.df = loaded_df
                 st.session_state.dataset_name = file_key
+                st.session_state.dataset_display_name = file_name
+                st.session_state.dataset_storage_path = storage_path
                 st.session_state.last_saved_key = None
-            st.toast(f"✅ {uploaded.name} loaded — {len(st.session_state.df):,} rows!", icon="✅")
-        except Exception as e:
-            st.error(f"🚫 **Failed to read file:** {e}")
+                st.session_state.pop("pending_dataset", None)
+            st.toast(
+                f"✅ {file_name} loaded — {len(st.session_state.df):,} rows!",
+                icon="✅",
+            )
+        except (OSError, ValueError, KeyError, ImportError) as error:
+            st.error(f"🚫 **Failed to read file:** {error}")
             st.stop()
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except FileNotFoundError:
+                pass
 
 # ─────────────────────────────────────────────────────────────────────────────
 # LANDING SCREEN — shown until data is loaded
 # ─────────────────────────────────────────────────────────────────────────────
 if st.session_state.df is None:
+    logo_left, logo_center, logo_right = st.columns([1, 1, 1])
+    with logo_center:
+        st.image(LOGO_PATH, width=420)
+
     st.markdown("""
     <div class="landing-wrap">
       <div class="landing-icon">📊</div>
       <h1 class="landing-title">Smart Sales Analytics System</h1>
       <p class="landing-sub">Date-range sales analysis, product analytics &amp; business insights</p>
       <div class="landing-hint">
-        <b>👈 Upload your dataset from the sidebar to begin</b><br><br>
+        <b>Choose a dataset above to begin</b><br><br>
         Accepts any <code>.csv</code> or <code>.xlsx</code> file with columns for
         <b>Date</b>, <b>Quantity</b> and <b>Price</b>.<br>
         Column names are auto-detected — no reformatting needed.
@@ -331,9 +480,24 @@ if st.session_state.df is None:
 source_df = st.session_state.df
 available_start = source_df["Date"].min().date()
 available_end = source_df["Date"].max().date()
+dataset_name = st.session_state.dataset_display_name or "Sales dataset"
+preferred_dates = (available_start, available_end)
+if user_preferences.get("dataset_name") == dataset_name:
+    try:
+        saved_start = datetime.strptime(
+            user_preferences["date_start"], "%Y-%m-%d"
+        ).date()
+        saved_end = datetime.strptime(
+            user_preferences["date_end"], "%Y-%m-%d"
+        ).date()
+    except (KeyError, TypeError, ValueError):
+        pass
+    else:
+        if available_start <= saved_start <= saved_end <= available_end:
+            preferred_dates = (saved_start, saved_end)
 selected_dates = st.sidebar.date_input(
     "Analysis date range",
-    value=(available_start, available_end),
+    value=preferred_dates,
     min_value=available_start,
     max_value=available_end,
     key=f"analysis_dates_{st.session_state.dataset_name}",
@@ -353,10 +517,29 @@ df = source_df.loc[
 if df.empty:
     st.error("No sales records fall within the selected analysis date range.")
     st.stop()
-dataset_name = (
-    uploaded.name if uploaded is not None
-    else st.session_state.dataset_name.rsplit("_", 1)[0]
+preference_key = (
+    f"{authenticated_user['id']}|{filter_by}|{dataset_name}|"
+    f"{analysis_start}|{analysis_end}"
+    if authenticated_user is not None else None
 )
+if (
+    supabase is not None
+    and authenticated_user is not None
+    and st.session_state.get("last_saved_preferences_key") != preference_key
+):
+    try:
+        save_user_preferences(
+            supabase,
+            authenticated_user["id"],
+            filter_by,
+            dataset_name,
+            analysis_start.isoformat(),
+            analysis_end.isoformat(),
+        )
+    except (APIError, httpx.HTTPError) as error:
+        st.warning(f"Could not save your dashboard preferences: {error}")
+    else:
+        st.session_state.last_saved_preferences_key = preference_key
 
 # ── App header ────────────────────────────────────────────────────────────────
 st.markdown(f"""
@@ -478,22 +661,33 @@ with st.spinner("🔄 Running analysis…"):
 
 # Auto-save session
 _sk = (
+    f"{authenticated_user['id'] if authenticated_user is not None else 'guest'}|"
     f"{dataset_name}|{analysis_start}|{analysis_end}|{filter_label}"
 )
 if st.session_state.last_saved_key != _sk:
-    save_session(
-        user_id=user_id,
-        dataset_name=dataset_name, total_rows=len(df),
-        date_range=f"{analysis_start} → {analysis_end}",
-        num_products=df["Product"].nunique(), num_areas=df["Area"].nunique(),
-        total_revenue=float(df["Revenue"].sum()),
-        total_units=int(df["Sales_Quantity"].sum()),
-        best_season=sa["best_season"], top_area=aa["top_area"],
-        insights_count=len(insights),
-        high_priority_count=sum(1 for i in insights if i.priority=="High"),
-        filter_used=filter_label, insights_text=format_insights_text(insights),
-    )
-    st.session_state.last_saved_key = _sk
+    if history_enabled:
+        try:
+            save_session(
+                dataset_name=dataset_name, total_rows=len(df),
+                date_range=f"{analysis_start} → {analysis_end}",
+                num_products=df["Product"].nunique(), num_areas=df["Area"].nunique(),
+                total_revenue=float(df["Revenue"].sum()),
+                total_units=int(df["Sales_Quantity"].sum()),
+                best_season=sa["best_season"], top_area=aa["top_area"],
+                insights_count=len(insights),
+                high_priority_count=sum(1 for i in insights if i.priority == "High"),
+                filter_used=filter_label,
+                insights_text=format_insights_text(insights),
+                client=supabase if authenticated_user is not None else None,
+                user_id=(
+                    authenticated_user["id"]
+                    if authenticated_user is not None else None
+                ),
+            )
+        except (APIError, httpx.HTTPError) as error:
+            st.error(f"Could not save this analysis to your history: {error}")
+        else:
+            st.session_state.last_saved_key = _sk
 
 # ─────────────────────────────────────────────────────────────────────────────
 # TABS
@@ -734,19 +928,44 @@ with tab6:
     with hist_tab:
         st.markdown('<div class="section-title">🕐 Analysis History</div>',
                     unsafe_allow_html=True)
-        history = load_history(user_id)
+        history = []
+        if history_enabled:
+            try:
+                history = load_history(
+                    client=supabase if authenticated_user is not None else None,
+                    user_id=(
+                        authenticated_user["id"]
+                        if authenticated_user is not None else None
+                    ),
+                )
+            except (APIError, httpx.HTTPError) as error:
+                st.error(f"Could not load your analysis history: {error}")
+        else:
+            st.info("Sign in to view and save your personal analysis history.")
 
         hc1, hc2 = st.columns([4, 1])
         with hc1:
-            st.markdown(f"**{len(history)} sessions recorded** — auto-saved after each analysis.")
+            if history_enabled:
+                st.markdown(f"**{len(history)} sessions recorded** — auto-saved after each analysis.")
         with hc2:
-            if st.button("🗑️ Clear All", key="clear_hist"):
-                clear_all(user_id)
-                st.success("Cleared.")
-                st.rerun()
+            if history_enabled and st.button("🗑️ Clear All", key="clear_hist"):
+                try:
+                    clear_all(
+                        client=supabase if authenticated_user is not None else None,
+                        user_id=(
+                            authenticated_user["id"]
+                            if authenticated_user is not None else None
+                        ),
+                    )
+                except (APIError, httpx.HTTPError) as error:
+                    st.error(f"Could not clear your analysis history: {error}")
+                else:
+                    st.success("Cleared.")
+                    st.rerun()
 
         if not history:
-            st.info("No history yet. Analyses are saved automatically.")
+            if history_enabled:
+                st.info("No history yet. Analyses are saved automatically.")
         else:
             for idx, sess in enumerate(history):
                 # Use idx in key to guarantee uniqueness even if session_ids collide
@@ -781,5 +1000,16 @@ with tab6:
                         st.text(sess["insights_text"])
 
                     if st.button("🗑️ Delete", key=f"del_btn_{idx}_{sess['session_id']}"):
-                        delete_session(user_id, sess["session_id"])
-                        st.rerun()
+                        try:
+                            delete_session(
+                                sess["session_id"],
+                                client=supabase if authenticated_user is not None else None,
+                                user_id=(
+                                    authenticated_user["id"]
+                                    if authenticated_user is not None else None
+                                ),
+                            )
+                        except (APIError, httpx.HTTPError) as error:
+                            st.error(f"Could not delete the analysis: {error}")
+                        else:
+                            st.rerun()
