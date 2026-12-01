@@ -4,34 +4,46 @@ Purpose: Persist and retrieve analysis history sessions using a JSON store.
 Records: timestamp, dataset name, KPIs, date range, insights, and analysis scope.
 """
 
+import hashlib
 import json
 import os
 from datetime import datetime
 from typing import List, Optional
 
 
-HISTORY_FILE = os.path.join(os.path.dirname(__file__), "..", "outputs", "analysis_history.json")
+HISTORY_DIR = os.path.join(os.path.dirname(__file__), "..", "outputs", "user_history")
 
 
-def _load_store() -> list:
+def _history_file(user_id: str) -> str:
+    if not user_id:
+        raise ValueError("A signed-in user ID is required for analysis history.")
+    user_key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+    return os.path.join(HISTORY_DIR, f"{user_key}.json")
+
+
+def _load_store(user_id: str) -> list:
     """Load history JSON file. Returns empty list if file doesn't exist."""
-    os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
-    if os.path.exists(HISTORY_FILE):
+    history_file = _history_file(user_id)
+    os.makedirs(os.path.dirname(history_file), exist_ok=True)
+    if os.path.exists(history_file):
         try:
-            with open(HISTORY_FILE, "r") as f:
+            with open(history_file, "r") as f:
                 return json.load(f)
         except Exception:
             return []
     return []
 
 
-def _save_store(store: list):
+def _save_store(user_id: str, store: list):
     """Persist history list to JSON file."""
-    with open(HISTORY_FILE, "w") as f:
+    history_file = _history_file(user_id)
+    os.makedirs(os.path.dirname(history_file), exist_ok=True)
+    with open(history_file, "w") as f:
         json.dump(store, f, indent=2, default=str)
 
 
 def save_session(
+    user_id: str,
     dataset_name: str,
     total_rows: int,
     date_range: str,
@@ -50,7 +62,7 @@ def save_session(
     Save a completed analysis session to history.
     Returns the session ID.
     """
-    store      = _load_store()
+    store      = _load_store(user_id)
     session_id = f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
     record = {
@@ -71,30 +83,30 @@ def save_session(
         "insights_text":      insights_text,
     }
     store.append(record)
-    _save_store(store)
+    _save_store(user_id, store)
     return session_id
 
 
-def load_history() -> List[dict]:
+def load_history(user_id: str) -> List[dict]:
     """Return all sessions, newest first."""
-    return list(reversed(_load_store()))
+    return list(reversed(_load_store(user_id)))
 
 
-def delete_session(session_id: str):
+def delete_session(user_id: str, session_id: str):
     """Remove a session by ID."""
-    store  = _load_store()
+    store  = _load_store(user_id)
     store  = [s for s in store if s["session_id"] != session_id]
-    _save_store(store)
+    _save_store(user_id, store)
 
 
-def clear_all():
+def clear_all(user_id: str):
     """Wipe all history."""
-    _save_store([])
+    _save_store(user_id, [])
 
 
-def get_session(session_id: str) -> Optional[dict]:
+def get_session(user_id: str, session_id: str) -> Optional[dict]:
     """Fetch a single session by ID."""
-    for s in _load_store():
+    for s in _load_store(user_id):
         if s["session_id"] == session_id:
             return s
     return None

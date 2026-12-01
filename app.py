@@ -13,6 +13,10 @@ import streamlit as st
 import pandas as pd
 import tempfile, shutil, os, sys
 from datetime import datetime
+import httpx
+from streamlit.errors import StreamlitSecretNotFoundError
+from supabase_auth.errors import AuthError
+from supabase import create_client
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -100,6 +104,102 @@ st.markdown("""
 </style>""", unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# SUPABASE AUTHENTICATION
+# ─────────────────────────────────────────────────────────────────────────────
+try:
+    supabase_config = st.secrets["supabase"]
+except (KeyError, StreamlitSecretNotFoundError):
+    supabase_config = {}
+
+supabase_url = os.environ.get("SUPABASE_URL") or supabase_config.get("url")
+supabase_key = (
+    os.environ.get("SUPABASE_ANON_KEY") or supabase_config.get("anon_key")
+)
+if not supabase_url or not supabase_key:
+    st.error(
+        "Supabase authentication is not configured. Add `supabase.url` and "
+        "`supabase.anon_key` to Streamlit secrets, or set `SUPABASE_URL` and "
+        "`SUPABASE_ANON_KEY` environment variables."
+    )
+    st.stop()
+
+if "supabase_client" not in st.session_state:
+    st.session_state.supabase_client = create_client(supabase_url, supabase_key)
+supabase = st.session_state.supabase_client
+
+if "authenticated_user" not in st.session_state:
+    st.session_state.authenticated_user = None
+
+if st.session_state.authenticated_user is None:
+    st.title("SalesPulse account")
+    if "auth_notice" in st.session_state:
+        st.warning(st.session_state.pop("auth_notice"))
+    auth_mode = st.radio(
+        "Choose an option", ["Sign in", "Create account"], horizontal=True
+    )
+    with st.form("supabase_auth_form"):
+        email = st.text_input("Email").strip()
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button(auth_mode)
+
+    if submitted:
+        if not email or not password:
+            st.error("Enter both your email address and password.")
+        else:
+            try:
+                if auth_mode == "Sign in":
+                    response = supabase.auth.sign_in_with_password(
+                        {"email": email, "password": password}
+                    )
+                    if response.user is None:
+                        st.error("Supabase returned no account details. Please try again.")
+                    else:
+                        st.session_state.authenticated_user = {
+                            "id": response.user.id,
+                            "email": response.user.email,
+                        }
+                        st.rerun()
+                else:
+                    response = supabase.auth.sign_up(
+                        {"email": email, "password": password}
+                    )
+                    if response.session is None:
+                        st.success(
+                            "Account created. If email confirmation is enabled, "
+                            "confirm your address before signing in."
+                        )
+                    elif response.user is None:
+                        st.error("Supabase returned no account details. Please try again.")
+                    else:
+                        st.session_state.authenticated_user = {
+                            "id": response.user.id,
+                            "email": response.user.email,
+                        }
+                        st.rerun()
+            except AuthError as error:
+                st.error(f"Authentication failed: {error.message}")
+            except httpx.HTTPError as error:
+                st.error(f"Could not reach Supabase: {error}")
+    st.stop()
+
+with st.sidebar:
+    st.caption(f"Signed in as {st.session_state.authenticated_user['email']}")
+    if st.button("Sign out"):
+        try:
+            supabase.auth.sign_out()
+        except (AuthError, httpx.HTTPError) as error:
+            st.session_state.auth_notice = (
+                f"Could not complete sign out with Supabase: {error}"
+            )
+        st.session_state.authenticated_user = None
+        st.session_state.supabase_client = create_client(supabase_url, supabase_key)
+        for key in ("df", "dataset_name", "last_saved_key", "dataset_upload"):
+            st.session_state.pop(key, None)
+        st.rerun()
+
+user_id = st.session_state.authenticated_user["id"]
+
+# ─────────────────────────────────────────────────────────────────────────────
 # SESSION STATE INIT
 # ─────────────────────────────────────────────────────────────────────────────
 if "df" not in st.session_state:
@@ -120,6 +220,7 @@ with st.sidebar:
     uploaded = st.file_uploader(
         "Upload CSV or XLSX",
         type=["csv","xlsx","xls"],
+        key="dataset_upload",
         help="Any sales file — columns auto-detected"
     )
 
@@ -381,6 +482,7 @@ _sk = (
 )
 if st.session_state.last_saved_key != _sk:
     save_session(
+        user_id=user_id,
         dataset_name=dataset_name, total_rows=len(df),
         date_range=f"{analysis_start} → {analysis_end}",
         num_products=df["Product"].nunique(), num_areas=df["Area"].nunique(),
@@ -632,14 +734,14 @@ with tab6:
     with hist_tab:
         st.markdown('<div class="section-title">🕐 Analysis History</div>',
                     unsafe_allow_html=True)
-        history = load_history()
+        history = load_history(user_id)
 
         hc1, hc2 = st.columns([4, 1])
         with hc1:
             st.markdown(f"**{len(history)} sessions recorded** — auto-saved after each analysis.")
         with hc2:
             if st.button("🗑️ Clear All", key="clear_hist"):
-                clear_all()
+                clear_all(user_id)
                 st.success("Cleared.")
                 st.rerun()
 
@@ -679,5 +781,5 @@ with tab6:
                         st.text(sess["insights_text"])
 
                     if st.button("🗑️ Delete", key=f"del_btn_{idx}_{sess['session_id']}"):
-                        delete_session(sess["session_id"])
+                        delete_session(user_id, sess["session_id"])
                         st.rerun()

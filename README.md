@@ -90,15 +90,40 @@ satisfaction, reviews, returns, delivery experience, and repeat-customer share.
 
 ## 🧪 How to Use
 
-1. Upload your dataset (CSV/XLSX)
-2. Select the analysis start and end dates from within the dataset's date range
-3. Optionally filter by category, product, or city/location
-4. Explore:
+1. Sign in or create an account using Supabase Authentication
+2. Upload your dataset (CSV/XLSX)
+3. Select the analysis start and end dates from within the dataset's date range
+4. Optionally filter by category, product, or city/location
+5. Explore:
 
    * Category analysis
    * Price insights
    * AI insights & history
-5. Review date-range KPIs, graphs, and insights
+6. Review date-range KPIs, graphs, and insights
+
+## 🔐 Supabase Authentication Setup
+
+SalesPulse uses Supabase Auth for account creation and sign-in; passwords are
+handled by Supabase and are not stored by the app. Create a Supabase project,
+enable its Email provider, and copy the project URL and publishable (or legacy
+`anon`) key. Add these values to Streamlit secrets:
+
+```toml
+[supabase]
+url = "https://YOUR_PROJECT_ID.supabase.co"
+anon_key = "YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY"
+```
+
+For local development, save this as `.streamlit/secrets.toml`. For Streamlit
+Community Cloud, add the same TOML values in the app's **Settings → Secrets**.
+Never use a Supabase `service_role` key in this app or commit real credentials.
+If email confirmation is enabled in Supabase, new users must confirm their
+address before signing in.
+
+Authentication is hosted by Supabase, but uploaded datasets and analysis history
+are not moved to Supabase: analysis history remains in local JSON files, isolated
+per signed-in account on the app host. Existing shared history is not migrated
+because it cannot be safely assigned to an account.
 
 ---
 
@@ -124,7 +149,6 @@ The system handles common issues such as:
 * LSTM/Deep Learning models
 * Real-time dashboard integration
 * API-based deployment
-* User authentication system
 * Cloud deployment (AWS/GCP)
 
 ---
