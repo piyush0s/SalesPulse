@@ -1,4 +1,2 @@
-.streamlit/secrets.toml
 outputs/analysis_history.json
-outputs/user_history/
 __pycache__/

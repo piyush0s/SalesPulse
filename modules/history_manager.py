@@ -4,7 +4,6 @@ Purpose: Persist and retrieve analysis history sessions using a JSON store.
 Records: timestamp, dataset name, KPIs, date range, insights, and analysis scope.
 """
 
-import hashlib
 import json
 import os
 from datetime import datetime
@@ -12,40 +11,28 @@ from typing import List, Optional
 from uuid import uuid4
 
 
-HISTORY_DIR = os.path.join(os.path.dirname(__file__), "..", "outputs", "user_history")
+HISTORY_FILE = os.path.join(
+    os.path.dirname(__file__), "..", "outputs", "analysis_history.json"
+)
 
 
-def _history_file(user_id: Optional[str]) -> str:
-    history_scope = user_id or "guest"
-    user_key = hashlib.sha256(history_scope.encode("utf-8")).hexdigest()
-    return os.path.join(HISTORY_DIR, f"{user_key}.json")
-
-
-def _load_store(user_id: Optional[str] = None) -> list:
+def _load_store() -> list:
     """Load history JSON file. Returns empty list if file doesn't exist."""
-    history_file = _history_file(user_id)
-    os.makedirs(os.path.dirname(history_file), exist_ok=True)
-    if os.path.exists(history_file):
+    os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+    if os.path.exists(HISTORY_FILE):
         try:
-            with open(history_file, "r") as f:
+            with open(HISTORY_FILE, "r") as f:
                 return json.load(f)
         except Exception:
             return []
     return []
 
 
-def _save_store(user_id: Optional[str], store: list):
+def _save_store(store: list):
     """Persist history list to JSON file."""
-    history_file = _history_file(user_id)
-    os.makedirs(os.path.dirname(history_file), exist_ok=True)
-    with open(history_file, "w") as f:
+    os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+    with open(HISTORY_FILE, "w") as f:
         json.dump(store, f, indent=2, default=str)
-
-
-def _has_cloud_scope(client, user_id: Optional[str]) -> bool:
-    if client is not None and not user_id:
-        raise ValueError("A user ID is required for cloud history operations.")
-    return client is not None
 
 
 def save_session(
@@ -62,8 +49,6 @@ def save_session(
     high_priority_count: int,
     filter_used: str,
     insights_text: str,
-    client=None,
-    user_id: Optional[str] = None,
 ) -> str:
     """
     Save a completed analysis session to history.
@@ -90,67 +75,32 @@ def save_session(
         "filter_used":        filter_used,
         "insights_text":      insights_text,
     }
-    if _has_cloud_scope(client, user_id):
-        record["user_id"] = user_id
-        client.table("analysis_history").insert(record).execute()
-        return session_id
-
-    store = _load_store(user_id)
+    store = _load_store()
     store.append(record)
-    _save_store(user_id, store)
+    _save_store(store)
     return session_id
 
 
-def load_history(client=None, user_id: Optional[str] = None) -> List[dict]:
+def load_history() -> List[dict]:
     """Return all sessions, newest first."""
-    if _has_cloud_scope(client, user_id):
-        response = (
-            client.table("analysis_history")
-            .select("*")
-            .eq("user_id", user_id)
-            .order("timestamp", desc=True)
-            .execute()
-        )
-        return response.data
-    return list(reversed(_load_store(user_id)))
+    return list(reversed(_load_store()))
 
 
-def delete_session(
-    session_id: str, client=None, user_id: Optional[str] = None
-):
+def delete_session(session_id: str):
     """Remove a session by ID."""
-    if _has_cloud_scope(client, user_id):
-        (
-            client.table("analysis_history")
-            .delete()
-            .eq("user_id", user_id)
-            .eq("session_id", session_id)
-            .execute()
-        )
-        return
-    store = _load_store(user_id)
+    store = _load_store()
     store  = [s for s in store if s["session_id"] != session_id]
-    _save_store(user_id, store)
+    _save_store(store)
 
 
-def clear_all(client=None, user_id: Optional[str] = None):
+def clear_all():
     """Wipe all history."""
-    if _has_cloud_scope(client, user_id):
-        (
-            client.table("analysis_history")
-            .delete()
-            .eq("user_id", user_id)
-            .execute()
-        )
-        return
-    _save_store(user_id, [])
+    _save_store([])
 
 
-def get_session(
-    session_id: str, user_id: Optional[str] = None
-) -> Optional[dict]:
+def get_session(session_id: str) -> Optional[dict]:
     """Fetch a single session by ID."""
-    for s in _load_store(user_id):
+    for s in _load_store():
         if s["session_id"] == session_id:
             return s
     return None
