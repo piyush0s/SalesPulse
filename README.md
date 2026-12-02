@@ -92,15 +92,46 @@ satisfaction, reviews, returns, delivery experience, and repeat-customer share.
 ## 🧪 How to Use
 
 1. Upload your dataset (CSV/XLSX) from the main page
-2. Select the analysis start and end dates from within the dataset's date range
-3. Optionally filter by category, product, or city/location
-4. Explore:
+2. Optionally create an account or sign in to save datasets and analysis history
+3. Select the analysis start and end dates from within the dataset's date range
+4. Optionally filter by category, product, or city/location
+5. Explore:
 
    * Category analysis
    * Price insights
    * AI insights & history
-5. Review date-range KPIs, graphs, and insights. Analysis history is stored
-   locally in `outputs/analysis_history.json`.
+6. Review date-range KPIs, graphs, and insights
+
+## ☁️ Optional Supabase Setup
+
+Supabase Auth handles account creation and sign-in; passwords are not stored by
+the app. Cloud accounts, saved datasets, and per-user analysis history require a
+Supabase project:
+
+1. Enable the Email provider in Supabase Auth.
+2. Run [`supabase_setup.sql`](./supabase_setup.sql) in the Supabase SQL Editor.
+   It creates the history/preferences tables, a private dataset bucket, and
+   row-level security policies that scope records and files to each account.
+3. Add the project URL and **anon/public key** to `.streamlit/secrets.toml`:
+
+   ```toml
+   [supabase]
+   url = "https://YOUR_PROJECT_ID.supabase.co"
+   anon_key = "YOUR_SUPABASE_ANON_KEY"
+   ```
+
+   On Streamlit Community Cloud, add the same TOML values in the app's
+   **Settings → Secrets**. Environment variables `SUPABASE_URL` and
+   `SUPABASE_ANON_KEY` are also supported.
+4. Install dependencies with `pip install -r requirements.txt`, then restart
+   Streamlit. Users can create accounts from the sidebar; if email confirmation
+   is enabled in Supabase, confirm the email before signing in.
+
+Never put a Supabase service-role key in the app or expose it to users. Dataset
+files and account history are synced to Supabase only after sign-in. Guest uploads
+are analyzed for the current session and are not synced. If Supabase is not
+configured, history uses local JSON storage. Existing local history is not
+automatically migrated.
 
 ---
 
